@@ -873,9 +873,9 @@ dependencies = [
 
 [[package]]
 name = "egui_bench"
-version = "0.9.4"
+version = "0.10.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4522405040393cfbc2addb9996dead2b81701e8ef89c1e95f86594ac17551ea7"
+checksum = "bee65fbe33c76d6d6397ae3dab30c5e1c733e1cbb8af267c0d1ece8a680088d8"
 dependencies = [
  "egui",
  "gix",

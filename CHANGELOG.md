@@ -6,6 +6,12 @@ All notable changes to ngrind are listed here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- The native window now draws with wgpu instead of OpenGL.
+- At startup the window checks that it can actually draw, and picks a graphics backend that works if the first one does not.
+- The web build no longer pulls in the git library, which fixes the failing web build.
+- Release builds now upload a source archive.
+
 ## [0.2.0] - 2026-11-16
 
 ### Added
