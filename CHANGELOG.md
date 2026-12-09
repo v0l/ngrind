@@ -6,6 +6,8 @@ All notable changes to ngrind are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-09
+
 ### Changed
 - The native window now draws with wgpu instead of OpenGL.
 - At startup the window checks that it can actually draw, and picks a graphics backend that works if the first one does not.
