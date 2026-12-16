@@ -224,7 +224,7 @@ fn keep_files(dir: &Path) -> u32 {
 }
 
 pub fn default_keep() -> u32 {
-    keep_files(&default_log_dir().unwrap_or_else(|| std::env::temp_dir()))
+    keep_files(&default_log_dir().unwrap_or_else(std::env::temp_dir))
 }
 
 const MEASURED_BYTES_PER_RUN: u64 = 690;

@@ -257,6 +257,7 @@ mod tests {
             fast: true,
             log_level: Level::Trace,
             log_dir: Some(PathBuf::from("/tmp/ngrind-log")),
+            log_keep: 5,
         };
         std::fs::write(&path, written.to_text()).unwrap();
         let (read_back, _, _) = load(Some(&path)).unwrap();
