@@ -74,7 +74,7 @@ pub fn block_size(dir: &Path) -> u64 {
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;
-        if let Ok(meta) = std::fs::metadata(dir) {
+        if let Some(meta) = dir.ancestors().find_map(|d| std::fs::metadata(d).ok()) {
             let size = meta.blksize();
             if size > 0 {
                 return size;
@@ -302,6 +302,15 @@ mod tests {
         assert_eq!(rotation % block, 0, "{rotation} is not a multiple of {block}");
         assert!(rotation >= MEASURED_BYTES_PER_RUN, "{rotation} < {MEASURED_BYTES_PER_RUN}");
         assert!(rotation < MEASURED_BYTES_PER_RUN + block, "{rotation} is more than one block over");
+    }
+
+    #[test]
+    fn a_log_dir_not_made_yet_reads_the_block_size_of_its_parent() {
+        let parent = std::env::temp_dir();
+        let missing = parent.join(format!("ngrind-missing-{}", std::process::id())).join("log");
+        assert!(!missing.exists());
+        assert_eq!(block_size(&missing), block_size(&parent));
+        assert_eq!(rotation_bytes(&missing), rotation_bytes(&parent));
     }
 
     #[test]
