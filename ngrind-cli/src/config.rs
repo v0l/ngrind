@@ -12,6 +12,7 @@ struct Raw {
     fast: Option<bool>,
     log_level: Option<String>,
     log_dir: Option<PathBuf>,
+    log_keep: Option<u32>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -24,6 +25,7 @@ pub struct Config {
     pub fast: bool,
     pub log_level: Level,
     pub log_dir: Option<PathBuf>,
+    pub log_keep: u32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -85,6 +87,14 @@ impl Config {
         ngrind::log::env_level().unwrap_or(self.log_level)
     }
 
+    pub fn keep(&self) -> u32 {
+        std::env::var("NGRIND_LOG_KEEP")
+            .ok()
+            .filter(|v| !v.trim().is_empty())
+            .and_then(|v| v.trim().parse().ok())
+            .unwrap_or(self.log_keep)
+    }
+
     pub fn to_text(&self) -> String {
         let threads = self.threads.map(|t| t.to_string()).unwrap_or_default();
         let dir = self
@@ -93,13 +103,14 @@ impl Config {
             .map(|d| format!("\"{}\"", d.display()))
             .unwrap_or_default();
         format!(
-            "device = \"{}\"\ngpu = {}\nthreads = {threads}\ncount = {}\ndifficulty = {}\nfast = {}\nlog_level = \"{}\"\nlog_dir = {dir}\n",
+            "device = \"{}\"\ngpu = {}\nthreads = {threads}\ncount = {}\ndifficulty = {}\nfast = {}\nlog_level = \"{}\"\nlog_dir = {dir}\nlog_keep = {}\n",
             self.device.label(),
             self.gpu,
             self.count,
             self.difficulty,
             self.fast,
-            self.log_level.label()
+            self.log_level.label(),
+            self.log_keep
         )
     }
 }
@@ -115,6 +126,7 @@ impl Default for Config {
             fast: false,
             log_level: Level::Info,
             log_dir: None,
+            log_keep: ngrind::log::DEFAULT_KEEP,
         }
     }
 }
@@ -168,6 +180,7 @@ pub fn load(path: Option<&Path>) -> Result<(Config, Option<PathBuf>, Vec<String>
             .map_err(|e| format!("{}: log_level: {e}", found.display()))?
             .unwrap_or(default.log_level),
         log_dir: raw.log_dir.or(default.log_dir),
+        log_keep: raw.log_keep.unwrap_or(default.log_keep),
     };
     Ok((config, Some(found), Vec::new()))
 }

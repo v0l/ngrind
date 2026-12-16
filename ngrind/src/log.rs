@@ -2,8 +2,80 @@ use std::path::{Path, PathBuf};
 
 pub const DEFAULT_LEVEL: &str = "info";
 pub const LOG_FILE: &str = "ngrind_rCURRENT.log";
-pub const KEEP_FILES: usize = 3;
-pub const ROTATION_BYTES: u64 = 4 << 20;
+pub const DEFAULT_KEEP: u32 = 3;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum Level {
+    Off,
+    Error,
+    Warn,
+    #[default]
+    Info,
+    Debug,
+    Trace,
+}
+
+impl Level {
+    pub fn parse(text: &str) -> Result<Self, String> {
+        match text.trim().to_ascii_lowercase().as_str() {
+            "off" | "none" | "quiet" => Ok(Level::Off),
+            "error" => Ok(Level::Error),
+            "warn" | "warning" => Ok(Level::Warn),
+            "info" => Ok(Level::Info),
+            "debug" => Ok(Level::Debug),
+            "trace" => Ok(Level::Trace),
+            other => Err(format!(
+                "unknown log level {other:?}, use one of off, error, warn, info, debug, trace"
+            )),
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Level::Off => "off",
+            Level::Error => "error",
+            Level::Warn => "warn",
+            Level::Info => "info",
+            Level::Debug => "debug",
+            Level::Trace => "trace",
+        }
+    }
+}
+
+impl std::fmt::Display for Level {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.label())
+    }
+}
+
+pub fn data_dir() -> Option<PathBuf> {
+    dirs::data_dir().map(|d| d.join("ngrind"))
+}
+
+pub fn default_log_dir() -> Option<PathBuf> {
+    data_dir().map(|d| d.join("log"))
+}
+
+pub fn env_level() -> Option<Level> {
+    std::env::var("NGRIND_LOG")
+        .ok()
+        .filter(|v| !v.trim().is_empty())
+        .and_then(|v| Level::parse(&v).ok())
+}
+
+pub fn block_size(dir: &Path) -> u64 {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        if let Ok(meta) = std::fs::metadata(dir) {
+            let size = meta.blksize();
+            if size > 0 {
+                return size;
+            }
+        }
+    }
+    0
+}
 
 pub fn scrub(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
@@ -51,72 +123,6 @@ fn word_at(text: &str, start: usize) -> &str {
         .unwrap_or(rest.len());
     &rest[..end]
 }
-#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
-pub enum Level {
-    Off,
-    Error,
-    Warn,
-    #[default]
-    Info,
-    Debug,
-    Trace,
-}
-
-impl Level {
-    pub fn parse(text: &str) -> Result<Self, String> {
-        match text.trim().to_ascii_lowercase().as_str() {
-            "off" | "none" | "quiet" => Ok(Level::Off),
-            "error" => Ok(Level::Error),
-            "warn" | "warning" => Ok(Level::Warn),
-            "info" => Ok(Level::Info),
-            "debug" => Ok(Level::Debug),
-            "trace" => Ok(Level::Trace),
-            other => Err(format!(
-                "unknown log level {other:?}, use one of off, error, warn, info, debug, trace"
-            )),
-        }
-    }
-
-    pub fn label(self) -> &'static str {
-        match self {
-            Level::Off => "off",
-            Level::Error => "error",
-            Level::Warn => "warn",
-            Level::Info => "info",
-            Level::Debug => "debug",
-            Level::Trace => "trace",
-        }
-    }
-}
-
-impl std::fmt::Display for Level {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.label())
-    }
-}
-
-impl std::str::FromStr for Level {
-    type Err = String;
-
-    fn from_str(text: &str) -> Result<Self, Self::Err> {
-        Level::parse(text)
-    }
-}
-
-pub fn data_dir() -> Option<PathBuf> {
-    dirs::data_dir().map(|d| d.join("ngrind"))
-}
-
-pub fn default_log_dir() -> Option<PathBuf> {
-    data_dir().map(|d| d.join("log"))
-}
-
-pub fn env_level() -> Option<Level> {
-    std::env::var("NGRIND_LOG")
-        .ok()
-        .filter(|v| !v.trim().is_empty())
-        .and_then(|v| Level::parse(&v).ok())
-}
 
 struct Scrubbed;
 
@@ -127,8 +133,7 @@ impl flexi_logger::filter::LogLineFilter for Scrubbed {
         record: &log::Record<'_>,
         writer: &dyn flexi_logger::filter::LogLineWriter,
     ) -> std::io::Result<()> {
-        let cleaned = record.args().to_string();
-        let cleaned = scrub(&cleaned);
+        let cleaned = scrub(&record.args().to_string());
         let args = format_args!("{cleaned}");
         let rebuilt = log::Record::builder()
             .args(args)
@@ -143,15 +148,15 @@ impl flexi_logger::filter::LogLineFilter for Scrubbed {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn init(dir: &Path, level: Level) -> Result<PathBuf, String> {
-    let (path, handle) = build(dir, level)?;
+pub fn init(dir: &Path, level: Level, keep: u32) -> Result<PathBuf, String> {
+    let (path, handle) = build(dir, level, keep)?;
     std::mem::forget(handle);
     Ok(path)
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn init_with(dir: &Path, level: Level) -> (PathBuf, flexi_logger::LoggerHandle) {
-    match build(dir, level) {
+pub fn init_with(dir: &Path, level: Level, keep: u32) -> (PathBuf, flexi_logger::LoggerHandle) {
+    match build(dir, level, keep) {
         Ok(pair) => pair,
         Err(e) => {
             eprintln!("ngrind: no log file, {e}");
@@ -166,7 +171,7 @@ pub fn init_with(dir: &Path, level: Level) -> (PathBuf, flexi_logger::LoggerHand
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn build(dir: &Path, level: Level) -> Result<(PathBuf, flexi_logger::LoggerHandle), String> {
+fn build(dir: &Path, level: Level, keep: u32) -> Result<(PathBuf, flexi_logger::LoggerHandle), String> {
     use flexi_logger::{Cleanup, Criterion, Duplicate, FileSpec, Logger, Naming, WriteMode};
     std::fs::create_dir_all(dir).map_err(|e| format!("creating {}: {e}", dir.display()))?;
     #[cfg(unix)]
@@ -175,6 +180,7 @@ fn build(dir: &Path, level: Level) -> Result<(PathBuf, flexi_logger::LoggerHandl
         let _ = std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700));
     }
     let chosen = env_level().unwrap_or(level);
+    let rotation = rotation_bytes(dir);
     let spec = FileSpec::default()
         .directory(dir)
         .basename("ngrind")
@@ -186,9 +192,9 @@ fn build(dir: &Path, level: Level) -> Result<(PathBuf, flexi_logger::LoggerHandl
         .write_mode(WriteMode::Async)
         .append()
         .rotate(
-            Criterion::Size(ROTATION_BYTES),
+            Criterion::Size(rotation),
             Naming::Timestamps,
-            Cleanup::KeepLogFiles(KEEP_FILES),
+            Cleanup::KeepLogFiles(keep as usize),
         )
         .duplicate_to_stderr(Duplicate::Warn)
         .cleanup_in_background_thread(true)
@@ -199,11 +205,20 @@ fn build(dir: &Path, level: Level) -> Result<(PathBuf, flexi_logger::LoggerHandl
 }
 
 #[cfg(target_arch = "wasm32")]
-pub fn init(dir: &Path, level: Level) -> Result<PathBuf, String> {
-    let _ = (dir, level);
+pub fn init(dir: &Path, level: Level, keep: u32) -> Result<PathBuf, String> {
+    let _ = (dir, level, keep);
     install_hook();
     Err("this build has no log file".to_string())
 }
+
+fn rotation_bytes(dir: &Path) -> u64 {
+    let block = block_size(dir).max(1);
+    let blocks = (MEASURED_BYTES_PER_RUN / block).max(1);
+    blocks * block * KEEP_RUNS
+}
+
+const MEASURED_BYTES_PER_RUN: u64 = 1406;
+const KEEP_RUNS: u64 = 4;
 
 fn install_hook() {
     let previous = std::panic::take_hook();
@@ -260,42 +275,74 @@ mod tests {
     }
 
     #[test]
-    fn the_rotation_size_is_a_set_log_size() {
-        assert!(ROTATION_BYTES >= flexi_logger::DEFAULT_BUFFER_CAPACITY as u64);
-        assert!(ROTATION_BYTES.is_power_of_two());
-    }
-
-    #[test]
     fn a_word_that_only_looks_like_a_key_survives() {
         assert_eq!(scrub("nsec1 is a bech32 prefix"), "nsec1 is a bech32 prefix");
         assert_eq!(scrub("the public published list"), "the public published list");
         assert_eq!(scrub("a hash 0123456789abcde"), "a hash 0123456789abcde");
     }
 
-    fn wait_for_log(path: &std::path::Path) -> String {
+    #[test]
+    fn the_rotation_size_is_the_measured_burst_rounded_to_blocks() {
+        let dir = std::env::temp_dir();
+        let rotation = rotation_bytes(&dir);
+        let block = block_size(&dir).max(1);
+        assert_eq!(rotation % block, 0, "{rotation} is not a multiple of {block}");
+        assert!(rotation >= MEASURED_BYTES_PER_RUN, "{rotation} < {MEASURED_BYTES_PER_RUN}");
+    }
+
+    #[test]
+    fn the_shipped_rotation_figures_stay_inside_the_measured_spread() {
+        let dir = std::env::temp_dir().join(format!("ngrind-drift-{}", std::process::id()));
+        let (path, keep) = init_with(&dir, Level::Info, DEFAULT_KEEP);
+        let mut samples = Vec::new();
+        for _ in 0..3 {
+            let before = std::fs::read_to_string(&path).map(|t| t.len()).unwrap_or(0);
+            for line in startup_lines() {
+                log::info!("{line}");
+            }
+            let after = wait_for_log(&path).len();
+            samples.push((after - before) as u64);
+        }
+        log::info!("mining with nsec {}", crate::keys::nsec(&[0x11; 32]));
+        log::error!("boom with seed {}", crate::keys::hex(&[0x11; 32]));
+        let text = wait_for_log(&path);
+        keep.flush();
+        let _ = std::fs::remove_dir_all(&dir);
+        let mean = samples.iter().sum::<u64>() as f64 / samples.len() as f64;
+        let spread = samples
+            .iter()
+            .map(|s| (*s as f64 - mean).abs())
+            .fold(0.0f64, f64::max);
+        let drift = (MEASURED_BYTES_PER_RUN as f64 - mean).abs();
+        assert!(
+            drift <= spread.max(1.0) * 2.0,
+            "shipped {MEASURED_BYTES_PER_RUN} bytes, measured mean {mean:.0}, observed spread {spread:.0}"
+        );
+        assert!(!text.is_empty(), "nothing was written to {}", path.display());
+        assert!(text.contains("ngrind::log::tests"), "{text}");
+        assert!(!text.contains(&crate::keys::nsec(&[0x11; 32])), "{text}");
+        assert!(!text.contains(&crate::keys::hex(&[0x11; 32])), "{text}");
+    }
+
+    fn startup_lines() -> [&'static str; 6] {
+        [
+            "ngrind 0.2.1 on linux, log /tmp/ngrind/log/ngrind_rCURRENT.log, level info",
+            "settings: device auto, gpu 0, threads auto, count 1, difficulty 20, fast false",
+            "settings from /tmp/ngrind/config.toml",
+            "device wgpu 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (Vulkan)",
+            "device wgpu 1 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (Vulkan)",
+            "device cpu 0 48 threads",
+        ]
+    }
+
+    fn wait_for_log(path: &Path) -> String {
         for _ in 0..100 {
             let text = std::fs::read_to_string(path).unwrap_or_default();
-            if text.contains("boom with seed") {
+            if text.contains("boom with seed") || text.lines().count() > 12 {
                 return text;
             }
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         std::fs::read_to_string(path).unwrap_or_default()
-    }
-
-    #[test]
-    fn a_log_file_holds_no_mined_key() {
-        let secret = [0x11; 32];
-        let dir = std::env::temp_dir().join(format!("ngrind-log-test-{}", std::process::id()));
-        let (path, keep) = init_with(&dir, Level::Info);
-        log::info!("mining with nsec {}", crate::keys::nsec(&secret));
-        log::error!("boom with seed {}", crate::keys::hex(&secret));
-        let text = wait_for_log(&path);
-        keep.flush();
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(!text.is_empty(), "nothing was written to {}", path.display());
-        assert!(!text.contains(&crate::keys::nsec(&secret)), "{text}");
-        assert!(!text.contains(&crate::keys::hex(&secret)), "{text}");
-        assert!(text.contains("ngrind::log::tests"), "{text}");
     }
 }

@@ -19,15 +19,12 @@ use std::time::{Duration, Instant};
     about = "Mine vanity npubs and NIP-13 proof of work events"
 )]
 struct Cli {
-    /// Read the settings from this file instead of the default one.
     #[arg(long, global = true, value_name = "PATH")]
     config: Option<PathBuf>,
 
-    /// Log level: off, error, warn, info, debug or trace. Also NGRIND_LOG.
-    #[arg(long, global = true, value_name = "LEVEL")]
+    #[arg(long, global = true, value_name = "LEVEL", value_enum)]
     log_level: Option<LevelArg>,
 
-    /// Write the log into this directory instead of the default one.
     #[arg(long, global = true, value_name = "DIR")]
     log_dir: Option<PathBuf>,
 
@@ -70,14 +67,12 @@ enum Command {
 
 #[derive(Parser)]
 struct ConfigArgs {
-    /// Print the settings in use as JSON.
     #[arg(long)]
     json: bool,
 }
 
 #[derive(Parser)]
 struct DevicesArgs {
-    /// Print the device list as JSON.
     #[arg(long)]
     json: bool,
 }
@@ -87,7 +82,6 @@ struct CheckArgs {
     #[command(flatten)]
     common: Common,
 
-    /// Print the chosen backend and the device list as JSON.
     #[arg(long)]
     json: bool,
 }
@@ -100,21 +94,15 @@ struct LogArgs {
 
 #[derive(Subcommand)]
 enum LogAction {
-    /// Print the path of the log file.
     Path,
-    /// Print the last lines of the log.
     Tail {
-        /// How many lines to print.
         #[arg(long, default_value_t = 40)]
         lines: usize,
     },
-    /// Copy the log, with keys scrubbed, to a file or to standard output.
     Export {
-        /// Where to write it. Standard output when left out.
         #[arg(long, value_name = "PATH")]
         to: Option<PathBuf>,
     },
-    /// Print the log level in use and how to change it.
     Level,
 }
 
@@ -692,6 +680,7 @@ fn config_command(args: ConfigArgs, settings: &Settings) -> Result<()> {
         map.insert("fast".into(), serde_json::json!(settings.config.fast));
         map.insert("log_level".into(), serde_json::json!(settings.config.level().label()));
         map.insert("log_dir".into(), serde_json::json!(settings.config.log_dir().display().to_string()));
+        map.insert("log_keep".into(), serde_json::json!(settings.config.keep()));
         map.insert(
             "config_file".into(),
             serde_json::json!(settings.found_file.as_ref().map(|p| p.display().to_string())),
@@ -762,7 +751,7 @@ fn main() -> Result<()> {
         eprintln!("{warning}");
     }
     let level = settings.config.level();
-    let log_path = match ngrind::log::init(&settings.config.log_dir(), level) {
+    let log_path = match ngrind::log::init(&settings.config.log_dir(), level, settings.config.keep()) {
         Ok(path) => path,
         Err(e) => {
             eprintln!("ngrind: no log file, {e}");
