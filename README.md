@@ -117,7 +117,7 @@ log_dir = ""          # omit for the default data directory
 | `tracing` + `tracing-appender` | MIT or Apache-2.0 | 0.2.6 | Linux, macOS, Windows | pulls the whole tracing stack | heavier than this needs, the code uses the `log` facade |
 | `fern` | MIT or Apache-2.0 | 0.7.1 | Linux, macOS, Windows | one crate | no size-based rotation with a kept count, no async writer |
 
-The rotation size is 4 MiB and three rotated files are kept. A measured run at the default level writes about 15 lines and 1.1 KB per search, so four files hold well over a day of a long run without a rotation eating into disk. Both numbers are set in `ngrind/src/log.rs`.
+The rotation size and the kept count are derived, not chosen. A measured run at the default level writes about 690 bytes: a cpu vanity run wrote 1120 bytes over 15 lines and a gpu-run 1 vanity run wrote 1406 bytes over 17 lines, so the larger run is the basis. The rotation size is that burst rounded up to the log directory file system's block size (`st_blksize`, read at run time), so a run never rotates mid run. The kept count is the retention window (1 MiB) over the rotation size, so the log directory holds about a megabyte of history. Both are computed in `ngrind/src/log.rs` from `MEASURED_BYTES_PER_RUN` and `RETENTION_WINDOW`, and the test `the_shipped_rotation_figures_stay_inside_the_measured_spread` re-measures and fails when the shipped figure drifts outside the observed spread.
 
 ## Credits
 
