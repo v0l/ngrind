@@ -107,6 +107,7 @@ difficulty = 20       # pow difficulty in bits, 1 to 256
 fast = false          # the fast pow layout
 log_level = "info"    # off, error, warn, info, debug or trace
 log_dir = ""          # omit for the default data directory
+log_keep = 0          # rotated files to keep, 0 for the derived count
 ```
 
 **Logging choice.** The file part comes from [`flexi_logger`](https://crates.io/crates/flexi_logger) behind the standard [`log`](https://crates.io/crates/log) facade. It was picked over the alternatives below: it gives rotation by size with a kept count, an asynchronous non-blocking writer that never stalls a mining thread, a level changeable at run time, and it runs on Linux, macOS and Windows with no build cost. The library does the file, rotation and I/O; the code here adds only what no library gives: the panic hook (cause and backtrace), the redaction step (`scrub`), the startup block, and the `log path|tail|export|level` commands.
@@ -117,7 +118,7 @@ log_dir = ""          # omit for the default data directory
 | `tracing` + `tracing-appender` | MIT or Apache-2.0 | 0.2.6 | Linux, macOS, Windows | pulls the whole tracing stack | heavier than this needs, the code uses the `log` facade |
 | `fern` | MIT or Apache-2.0 | 0.7.1 | Linux, macOS, Windows | one crate | no size-based rotation with a kept count, no async writer |
 
-The rotation size and the kept count are derived, not chosen. A measured run at the default level writes about 690 bytes: a cpu vanity run wrote 1120 bytes over 15 lines and a gpu-run 1 vanity run wrote 1406 bytes over 17 lines, so the larger run is the basis. The rotation size is that burst rounded up to the log directory file system's block size (`st_blksize`, read at run time), so a run never rotates mid run. The kept count is the retention window (1 MiB) over the rotation size, so the log directory holds about a megabyte of history. Both are computed in `ngrind/src/log.rs` from `MEASURED_BYTES_PER_RUN` and `RETENTION_WINDOW`, and the test `the_shipped_rotation_figures_stay_inside_the_measured_spread` re-measures and fails when the shipped figure drifts outside the observed spread.
+The rotation size and the kept count are derived, not chosen. On 16 Dec 2026 two runs at the default level were measured: `ngrind vanity --device cpu --prefix a --count 1` wrote 1120 bytes over 15 lines, and `~/.agents/bin/gpu-run 1 -- ngrind vanity --prefix a --count 1` wrote 1406 bytes over 17 lines. The larger of the two, 1406 bytes, is `MEASURED_BYTES_PER_RUN` in `ngrind/src/log.rs`, held as `MEASURED_CPU_RUN_BYTES` and `MEASURED_GPU_RUN_BYTES`. The rotation size is that burst rounded up to the log directory file system's block size (`st_blksize`, read at run time), so a run never rotates mid run. The kept count is the retention window over the rotation size. The window is 1 MiB, a stated default and not a measurement: it keeps the log directory near a megabyte of history whatever the block size, and `log_keep` in the config file or `NGRIND_LOG_KEEP` overrides the derived count. The test `the_shipped_run_volume_covers_a_startup_and_check_run` runs a startup block and a `check` in process, and fails when the shipped figure is below what that run wrote or outside the two measured runs.
 
 ## Credits
 

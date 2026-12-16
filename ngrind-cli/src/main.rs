@@ -758,6 +758,12 @@ fn main() -> Result<()> {
             PathBuf::new()
         }
     };
+    log_startup(&settings, &log_path);
+    run(cli.command, &settings)
+}
+
+fn log_startup(settings: &Settings, log_path: &std::path::Path) {
+    let level = settings.config.level();
     log::info!(
         "ngrind {} on {}, log {}, level {}",
         env!("CARGO_PKG_VERSION"),
@@ -785,19 +791,65 @@ fn main() -> Result<()> {
     for backend in ngrind::backend::available() {
         log::info!("device {} {} {}", backend.kind.label(), backend.index, backend.name);
     }
-    match cli.command {
-        Command::Vanity(args) => vanity(args, &settings),
-        Command::Pow(args) => pow(args, &settings),
+}
+
+fn run(command: Command, settings: &Settings) -> Result<()> {
+    match command {
+        Command::Vanity(args) => vanity(args, settings),
+        Command::Pow(args) => pow(args, settings),
         Command::Devices(args) => devices(args.json),
-        Command::Check(args) => check(args, &settings),
-        Command::Config(args) => config_command(args, &settings),
-        Command::Log(args) => log_command(args.action, &settings),
+        Command::Check(args) => check(args, settings),
+        Command::Config(args) => config_command(args, settings),
+        Command::Log(args) => log_command(args.action, settings),
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_shipped_run_volume_covers_a_startup_and_check_run() {
+        use ngrind::log::{
+            MEASURED_BYTES_PER_RUN, MEASURED_CPU_RUN_BYTES, MEASURED_GPU_RUN_BYTES, block_size,
+            rotation_bytes,
+        };
+        let dir = std::env::temp_dir().join(format!("ngrind-run-volume-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let config = Config {
+            log_dir: Some(dir.clone()),
+            ..Config::default()
+        };
+        let settings = Settings {
+            config,
+            found_file: None,
+            warnings: Vec::new(),
+        };
+        let (path, handle) = ngrind::log::init_with(&dir, Level::Info, 0);
+        log_startup(&settings, &path);
+        let cli = Cli::try_parse_from(["ngrind", "check"]).unwrap();
+        run(cli.command, &settings).unwrap();
+        handle.flush();
+        let written = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        let block = block_size(&dir).max(1);
+        let rotation = rotation_bytes(&dir);
+        let _ = std::fs::remove_dir_all(&dir);
+        let smallest = MEASURED_CPU_RUN_BYTES.min(MEASURED_GPU_RUN_BYTES);
+        let largest = MEASURED_CPU_RUN_BYTES.max(MEASURED_GPU_RUN_BYTES);
+        assert!(written > 0, "nothing was written to {}", path.display());
+        assert!(
+            MEASURED_BYTES_PER_RUN >= written,
+            "shipped {MEASURED_BYTES_PER_RUN} bytes, a startup and check run wrote {written}"
+        );
+        assert!(
+            (smallest..=largest).contains(&MEASURED_BYTES_PER_RUN),
+            "shipped {MEASURED_BYTES_PER_RUN} bytes, measured runs {smallest} to {largest}"
+        );
+        assert!(
+            rotation >= written && rotation <= largest.div_ceil(block) * block,
+            "rotation {rotation}, written {written}, largest run {largest}, block {block}"
+        );
+    }
 
     #[test]
     fn reads_an_nsec_from_a_stream() {
