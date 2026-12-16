@@ -1,6 +1,10 @@
+mod config;
+
 use anyhow::{Context, Result, bail};
-use clap::{Parser, Subcommand, ValueEnum};
+use clap::{ArgAction, Parser, Subcommand, ValueEnum};
+use config::{Config, Device};
 use ngrind::event::{PowFound, Template, parse_tags};
+use ngrind::log::Level;
 use ngrind::{Alphabet, Control, Pattern, Phase, cpu, keys};
 use secp256k1::{Keypair, SecretKey};
 use std::path::PathBuf;
@@ -15,38 +19,129 @@ use std::time::{Duration, Instant};
     about = "Mine vanity npubs and NIP-13 proof of work events"
 )]
 struct Cli {
+    /// Read the settings from this file instead of the default one.
+    #[arg(long, global = true, value_name = "PATH")]
+    config: Option<PathBuf>,
+
+    /// Log level: off, error, warn, info, debug or trace. Also NGRIND_LOG.
+    #[arg(long, global = true, value_name = "LEVEL")]
+    log_level: Option<LevelArg>,
+
+    /// Write the log into this directory instead of the default one.
+    #[arg(long, global = true, value_name = "DIR")]
+    log_dir: Option<PathBuf>,
+
     #[command(subcommand)]
     command: Command,
 }
 
-#[derive(Clone, Copy, ValueEnum, PartialEq, Eq)]
-enum Device {
-    Auto,
-    Cuda,
-    Wgpu,
-    Cpu,
+#[derive(Clone, ValueEnum)]
+enum LevelArg {
+    Off,
+    Error,
+    Warn,
+    Info,
+    Debug,
+    Trace,
+}
+
+impl LevelArg {
+    fn to_level(self) -> Level {
+        match self {
+            LevelArg::Off => Level::Off,
+            LevelArg::Error => Level::Error,
+            LevelArg::Warn => Level::Warn,
+            LevelArg::Info => Level::Info,
+            LevelArg::Debug => Level::Debug,
+            LevelArg::Trace => Level::Trace,
+        }
+    }
 }
 
 #[derive(Subcommand)]
 enum Command {
     Vanity(VanityArgs),
     Pow(PowArgs),
-    Devices,
+    Devices(DevicesArgs),
+    Check(CheckArgs),
+    Log(LogArgs),
+}
+
+#[derive(Parser)]
+struct DevicesArgs {
+    /// Print the device list as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Parser)]
+struct CheckArgs {
+    #[command(flatten)]
+    common: Common,
+
+    /// Print the chosen backend and the device list as JSON.
+    #[arg(long)]
+    json: bool,
+}
+
+#[derive(Parser)]
+struct LogArgs {
+    #[command(subcommand)]
+    action: LogAction,
+}
+
+#[derive(Subcommand)]
+enum LogAction {
+    /// Print the path of the log file.
+    Path,
+    /// Print the last lines of the log.
+    Tail {
+        /// How many lines to print.
+        #[arg(long, default_value_t = 40)]
+        lines: usize,
+    },
+    /// Copy the log, with keys scrubbed, to a file or to standard output.
+    Export {
+        /// Where to write it. Standard output when left out.
+        #[arg(long, value_name = "PATH")]
+        to: Option<PathBuf>,
+    },
+    /// Print the log level in use and how to change it.
+    Level,
 }
 
 #[derive(Parser)]
 struct Common {
-    #[arg(long, value_enum, default_value = "auto")]
-    device: Device,
+    #[arg(long, value_enum, value_name = "DEVICE")]
+    device: Option<DeviceArg>,
 
-    #[arg(long, default_value_t = 0)]
-    gpu: u32,
+    #[arg(long)]
+    gpu: Option<u32>,
 
     #[arg(long)]
     threads: Option<usize>,
 
-    #[arg(long, default_value_t = 1)]
-    count: usize,
+    #[arg(long)]
+    count: Option<usize>,
+}
+
+#[derive(Clone, Copy, ValueEnum, PartialEq, Eq)]
+enum DeviceArg {
+    Auto,
+    Cuda,
+    Wgpu,
+    Cpu,
+}
+
+impl DeviceArg {
+    fn to_device(self) -> Device {
+        match self {
+            DeviceArg::Auto => Device::Auto,
+            DeviceArg::Cuda => Device::Cuda,
+            DeviceArg::Wgpu => Device::Wgpu,
+            DeviceArg::Cpu => Device::Cpu,
+        }
+    }
 }
 
 #[derive(Parser)]
@@ -78,8 +173,8 @@ struct PowArgs {
     #[arg(long)]
     event: Option<String>,
 
-    #[arg(long, default_value_t = 20, value_parser = clap::value_parser!(u32).range(1..=256))]
-    difficulty: u32,
+    #[arg(long, value_parser = clap::value_parser!(u32).range(1..=256))]
+    difficulty: Option<u32>,
 
     /// Secret key as nsec or 64 digit hex. Visible to every process on the
     /// machine (ps, /proc/<pid>/cmdline) and to the shell history; prefer
@@ -88,14 +183,14 @@ struct PowArgs {
     nsec: Option<String>,
 
     /// Read the secret key from the first line of standard input.
-    #[arg(long, conflicts_with_all = ["nsec", "nsec_file"])]
+    #[arg(long, conflicts_with_all = ["nsec", "nsec_file"], action = ArgAction::SetTrue)]
     nsec_stdin: bool,
 
     /// Read the secret key from the first line of a file.
     #[arg(long, conflicts_with_all = ["nsec", "nsec_stdin"])]
     nsec_file: Option<PathBuf>,
 
-    #[arg(long)]
+    #[arg(long, action = ArgAction::SetTrue)]
     fast: bool,
 }
 
@@ -125,7 +220,7 @@ impl Control for Progress {
     }
 
     fn log(&self, text: &str) {
-        eprintln!("{text}");
+        log::info!("{text}");
     }
 }
 
@@ -193,9 +288,86 @@ fn finish(progress: &Progress, matched: usize) {
     if let Some(t) = elapsed.filter(|t| *t > 0.0) {
         eprintln!("{:.1} s, {}/s on average", t, count(done as f64 / t));
     }
+    if let Some(t) = elapsed.filter(|t| *t > 0.0) {
+        log::info!(
+            "{} found {} {} in {:.1} s at {}/s",
+            matched,
+            count(done as f64),
+            progress.unit,
+            t,
+            count(done as f64 / t)
+        );
+    }
 }
 
-fn vanity(args: VanityArgs) -> Result<()> {
+struct Settings {
+    config: Config,
+    found_file: Option<PathBuf>,
+    warnings: Vec<String>,
+}
+
+impl Settings {
+    fn config_file_label(&self) -> String {
+        self.found_file
+            .as_ref()
+            .map(|p| p.display().to_string())
+            .unwrap_or_else(|| "the default one".to_string())
+    }
+}
+
+fn settings(cli: &Cli) -> Result<Settings> {
+    let (mut config, found_file, warnings) = config::load(cli.config.as_deref())
+        .map_err(anyhow::Error::msg)
+        .with_context(|| "the config file could not be read")?;
+    let common = cli.common();
+    if let Some(device) = common.device {
+        config.device = device.to_device();
+    }
+    if let Some(gpu) = common.gpu {
+        config.gpu = gpu;
+    }
+    if let Some(threads) = common.threads {
+        config.threads = Some(threads);
+    }
+    if let Some(count) = common.count {
+        config.count = count;
+    }
+    if let Some(level) = &cli.log_level {
+        config.log_level = level.clone().to_level();
+    }
+    if let Some(dir) = &cli.log_dir {
+        config.log_dir = Some(dir.clone());
+    }
+    if config.count < 1 {
+        bail!(
+            "count must be at least 1, the setting in use is {}",
+            config.count
+        );
+    }
+    Ok(Settings {
+        config,
+        found_file,
+        warnings,
+    })
+}
+
+impl Cli {
+    fn common(&self) -> &Common {
+        match &self.command {
+            Command::Vanity(args) => &args.common,
+            Command::Pow(args) => &args.common,
+            Command::Check(args) => &args.common,
+            _ => &Common {
+                device: None,
+                gpu: None,
+                threads: None,
+                count: None,
+            },
+        }
+    }
+}
+
+fn vanity(args: VanityArgs, settings: &Settings) -> Result<()> {
     let alphabet = if args.hex {
         Alphabet::Hex
     } else {
@@ -212,10 +384,15 @@ fn vanity(args: VanityArgs) -> Result<()> {
         pattern.describe(),
         count(pattern.expected())
     );
+    log::info!(
+        "vanity search for {}, 1 in {} keys",
+        pattern.describe(),
+        pattern.expected() as u64
+    );
     let progress = setup("keys")?;
     let reporter = report(&progress, pattern.expected());
     let hits = Mutex::new(0usize);
-    let limit = args.common.count.max(1);
+    let limit = settings.config.count.max(1);
     let found = |secret: [u8; 32], public: [u8; 32]| {
         let mut n = hits.lock().expect("no panic holds this lock");
         if *n >= limit {
@@ -230,15 +407,16 @@ fn vanity(args: VanityArgs) -> Result<()> {
             progress.stop.store(true, Ordering::SeqCst);
         }
     };
-    let threads = args.common.threads.unwrap_or_else(cpu::cores);
-    let result = match (&args.checkpoint, args.common.device) {
+    let threads = settings.config.threads.unwrap_or_else(cpu::cores);
+    let result = match (&args.checkpoint, settings.config.device) {
         (Some(path), Device::Auto | Device::Cuda) => {
-            sequential(&progress, &pattern, &args, path, &found)
+            sequential(&progress, &pattern, settings.config.gpu, path, &found)
         }
         (Some(_), _) => Err("--checkpoint needs the CUDA backend".to_string()),
         (None, _) => {
-            let backend = choose(&args.common)?;
+            let backend = choose(&settings.config)?;
             eprintln!("using {}", backend.label());
+            log::info!("using {}", backend.label());
             ngrind::backend::vanity(&backend, progress.as_ref(), &pattern, threads, &found)
         }
     };
@@ -252,28 +430,29 @@ fn vanity(args: VanityArgs) -> Result<()> {
 fn sequential(
     progress: &Arc<Progress>,
     pattern: &Pattern,
-    args: &VanityArgs,
+    gpu: u32,
     path: &std::path::Path,
     found: ngrind::OnFound,
 ) -> Result<(), String> {
-    ngrind::cuda::vanity_sequential(progress.as_ref(), pattern, args.common.gpu, path, found)
+    log::info!("checkpoint search on gpu {gpu}, checkpoint {}", path.display());
+    ngrind::cuda::vanity_sequential(progress.as_ref(), pattern, gpu, path, found)
 }
 
 #[cfg(not(feature = "cuda"))]
 fn sequential(
     _: &Arc<Progress>,
     _: &Pattern,
-    _: &VanityArgs,
+    _: u32,
     _: &std::path::Path,
     _: ngrind::OnFound,
 ) -> Result<(), String> {
     Err("this build has no CUDA support".into())
 }
 
-fn choose(common: &Common) -> Result<ngrind::backend::Backend> {
+fn choose(config: &Config) -> Result<ngrind::backend::Backend> {
     use ngrind::backend::{Kind, available, best};
     let all = available();
-    let want = match common.device {
+    let want = match config.device {
         Device::Auto => return Ok(best(&all)),
         Device::Cuda => Kind::Cuda,
         Device::Wgpu => Kind::Wgpu,
@@ -284,13 +463,13 @@ fn choose(common: &Common) -> Result<ngrind::backend::Backend> {
         .nth(if want == Kind::Cpu {
             0
         } else {
-            common.gpu as usize
+            config.gpu as usize
         })
         .with_context(|| {
             format!(
                 "no {} device {} in this build or on this machine",
                 want.label(),
-                common.gpu
+                config.gpu
             )
         })
 }
@@ -306,8 +485,10 @@ fn read_secret(read: &mut dyn std::io::Read) -> Result<[u8; 32]> {
 fn signer_of(args: &PowArgs) -> Result<Option<Keypair>> {
     let secret = if args.nsec_stdin {
         eprintln!("waiting for the nsec on standard input (first line)");
+        log::info!("waiting for the nsec on standard input");
         Some(read_secret(&mut std::io::stdin().lock())?)
     } else if let Some(path) = &args.nsec_file {
+        log::info!("reading the nsec from {}", path.display());
         Some(read_secret(&mut std::fs::File::open(path).with_context(|| {
             format!("reading {}", path.display())
         })?)?)
@@ -333,10 +514,11 @@ fn signer_of(args: &PowArgs) -> Result<Option<Keypair>> {
         .transpose()
 }
 
-fn pow(args: PowArgs) -> Result<()> {
+fn pow(args: PowArgs, settings: &Settings) -> Result<()> {
     let text = match (&args.event, &args.file) {
         (Some(json), _) => json.clone(),
         (None, Some(path)) => {
+            log::info!("reading the event from {}", path.display());
             std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))?
         }
         _ => bail!("give the event with --event or --file"),
@@ -363,24 +545,23 @@ fn pow(args: PowArgs) -> Result<()> {
         Some(tags) => parse_tags(&tags.to_string()).map_err(anyhow::Error::msg)?,
         None => Vec::new(),
     };
+    let difficulty = args.difficulty.unwrap_or(settings.config.difficulty);
+    let fast = args.fast || settings.config.fast;
     let template = Template {
         pubkey,
         kind,
         tags,
         content,
-        difficulty: args.difficulty,
-        fast: args.fast,
+        difficulty,
+        fast,
     };
-    let expected = (args.difficulty as f64).exp2();
-    eprintln!(
-        "difficulty {} bits, 1 in {} hashes",
-        args.difficulty,
-        count(expected)
-    );
+    let expected = (difficulty as f64).exp2();
+    eprintln!("difficulty {difficulty} bits, 1 in {} hashes", count(expected));
+    log::info!("pow search, difficulty {difficulty} bits, 1 in {} hashes", count(expected));
 
     let progress = setup("hashes")?;
     let reporter = report(&progress, expected);
-    let limit = args.common.count.max(1);
+    let limit = settings.config.count.max(1);
     let hits: Mutex<Vec<PowFound>> = Mutex::new(Vec::new());
     let found = |f: PowFound| {
         let mut list = hits.lock().expect("no panic holds this lock");
@@ -399,9 +580,10 @@ fn pow(args: PowArgs) -> Result<()> {
             progress.stop.store(true, Ordering::SeqCst);
         }
     };
-    let threads = args.common.threads.unwrap_or_else(cpu::cores);
-    let backend = choose(&args.common)?;
+    let threads = settings.config.threads.unwrap_or_else(cpu::cores);
+    let backend = choose(&settings.config)?;
     eprintln!("using {}", backend.label());
+    log::info!("using {}", backend.label());
     let result = ngrind::backend::pow(
         &backend,
         progress.as_ref(),
@@ -419,20 +601,170 @@ fn pow(args: PowArgs) -> Result<()> {
     result.map_err(anyhow::Error::msg)
 }
 
-fn devices() {
-    for b in ngrind::backend::available() {
+fn devices(json: bool) -> Result<()> {
+    let all = ngrind::backend::available();
+    if json {
+        let rows: Vec<_> = all
+            .iter()
+            .map(|b| {
+                serde_json::json!({
+                    "kind": b.kind.label(),
+                    "index": b.index,
+                    "name": b.name,
+                    "software": b.software,
+                })
+            })
+            .collect();
+        println!("{}", serde_json::to_string_pretty(&rows)?);
+        return Ok(());
+    }
+    for b in &all {
         println!("{:<5} {}  {}", b.kind.label(), b.index, b.name);
     }
+    Ok(())
+}
+
+fn check(args: CheckArgs, settings: &Settings) -> Result<()> {
+    let all = ngrind::backend::available();
+    let chosen = choose(&settings.config).ok();
+    let wanted = match settings.config.device {
+        Device::Auto => "auto".to_string(),
+        other => other.label().to_string(),
+    };
+    if args.json {
+        let chosen = chosen.as_ref().map(|b| {
+            serde_json::json!({
+                "kind": b.kind.label(),
+                "index": b.index,
+                "name": b.name,
+                "software": b.software,
+            })
+        });
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&serde_json::json!({
+                "wanted": wanted,
+                "gpu": settings.config.gpu,
+                "threads": settings.config.threads,
+                "chosen": chosen,
+                "devices": all.iter().map(|b| serde_json::json!({
+                    "kind": b.kind.label(),
+                    "index": b.index,
+                    "name": b.name,
+                    "software": b.software,
+                })).collect::<Vec<_>>(),
+            }))?
+        );
+        return Ok(());
+    }
+    println!("wanted {wanted}{}", if wanted == "auto" { String::new() } else { format!(" gpu {}", settings.config.gpu) });
+    println!("threads {}", settings.config.threads.unwrap_or_else(cpu::cores));
+    println!("devices");
+    for b in &all {
+        println!("{:<5} {}  {}", b.kind.label(), b.index, b.name);
+    }
+    match &chosen {
+        Some(b) => println!("chosen {}", b.label()),
+        None => println!("chosen none, no device matches the setting"),
+    }
+    Ok(())
+}
+
+fn log_command(action: LogAction, settings: &Settings) -> Result<()> {
+    let dir = settings.config.log_dir();
+    let path = dir.join(ngrind::log::LOG_FILE);
+    match action {
+        LogAction::Path => {
+            if path.exists() {
+                println!("{}", path.display());
+            } else {
+                println!("{} does not exist yet", path.display());
+            }
+        }
+        LogAction::Tail { lines } => {
+            let text = std::fs::read_to_string(&path)
+                .with_context(|| format!("reading {}", path.display()))?;
+            let shown: Vec<&str> = text.lines().rev().take(lines).collect();
+            for line in shown.into_iter().rev() {
+                println!("{}", ngrind::log::scrub(line));
+            }
+        }
+        LogAction::Export { to } => {
+            let text = std::fs::read_to_string(&path)
+                .with_context(|| format!("reading {}", path.display()))?;
+            let scrubbed: String = text.lines().map(|l| format!("{}\n", ngrind::log::scrub(l))).collect();
+            match to {
+                Some(target) => {
+                    std::fs::write(&target, scrubbed)
+                        .with_context(|| format!("writing {}", target.display()))?;
+                    println!("wrote {}", target.display());
+                }
+                None => print!("{scrubbed}"),
+            }
+        }
+        LogAction::Level => {
+            let level = settings.config.level();
+            let source = if ngrind::log::env_level().is_some() {
+                "NGRIND_LOG"
+            } else if settings.found_file.is_some() {
+                "the config file"
+            } else {
+                "the default"
+            };
+            println!("{level} from {source}");
+            println!(
+                "change it with --log-level, NGRIND_LOG or log_level in {}",
+                settings.config_file_label()
+            );
+        }
+    }
+    Ok(())
 }
 
 fn main() -> Result<()> {
-    match Cli::parse().command {
-        Command::Vanity(args) => vanity(args),
-        Command::Pow(args) => pow(args),
-        Command::Devices => {
-            devices();
-            Ok(())
+    let cli = Cli::parse();
+    let settings = settings(&cli)?;
+    for warning in &settings.warnings {
+        eprintln!("{warning}");
+    }
+    let level = settings.config.level();
+    let log_path = match ngrind::log::init(&settings.config.log_dir(), level) {
+        Ok(path) => path,
+        Err(e) => {
+            eprintln!("ngrind: no log file, {e}");
+            PathBuf::new()
         }
+    };
+    log::info!(
+        "ngrind {} on {}, log {}, level {}",
+        env!("CARGO_PKG_VERSION"),
+        std::env::consts::OS,
+        if log_path.as_os_str().is_empty() {
+            "none".to_string()
+        } else {
+            log_path.display().to_string()
+        },
+        level.label()
+    );
+    log::info!(
+        "settings from {}: device {}, gpu {}, threads {}, count {}, difficulty {}, fast {}",
+        settings.config_file_label(),
+        settings.config.device.label(),
+        settings.config.gpu,
+        settings.config.threads.map(|t| t.to_string()).unwrap_or_else(|| "auto".to_string()),
+        settings.config.count,
+        settings.config.difficulty,
+        settings.config.fast
+    );
+    for backend in ngrind::backend::available() {
+        log::info!("device {} {} {}", backend.kind.label(), backend.index, backend.name);
+    }
+    match cli.command {
+        Command::Vanity(args) => vanity(args, &settings),
+        Command::Pow(args) => pow(args, &settings),
+        Command::Devices(args) => devices(args.json),
+        Command::Check(args) => check(args, &settings),
+        Command::Log(args) => log_command(args.action, &settings),
     }
 }
 
