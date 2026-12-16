@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 pub const DEFAULT_LEVEL: &str = "info";
 pub const LOG_FILE: &str = "ngrind_rCURRENT.log";
-pub const DEFAULT_KEEP: u32 = 3;
+pub const RETENTION_WINDOW: u64 = 1 << 20;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub enum Level {
@@ -181,6 +181,7 @@ fn build(dir: &Path, level: Level, keep: u32) -> Result<(PathBuf, flexi_logger::
     }
     let chosen = env_level().unwrap_or(level);
     let rotation = rotation_bytes(dir);
+    let keep = if keep == 0 { keep_files(dir) } else { keep };
     let spec = FileSpec::default()
         .directory(dir)
         .basename("ngrind")
@@ -214,11 +215,19 @@ pub fn init(dir: &Path, level: Level, keep: u32) -> Result<PathBuf, String> {
 fn rotation_bytes(dir: &Path) -> u64 {
     let block = block_size(dir).max(1);
     let blocks = (MEASURED_BYTES_PER_RUN / block).max(1);
-    blocks * block * KEEP_RUNS
+    blocks * block
 }
 
-const MEASURED_BYTES_PER_RUN: u64 = 1406;
-const KEEP_RUNS: u64 = 4;
+fn keep_files(dir: &Path) -> u32 {
+    let rotation = rotation_bytes(dir).max(1);
+    ((RETENTION_WINDOW / rotation).max(1)) as u32
+}
+
+pub fn default_keep() -> u32 {
+    keep_files(&default_log_dir().unwrap_or_else(|| std::env::temp_dir()))
+}
+
+const MEASURED_BYTES_PER_RUN: u64 = 690;
 
 fn install_hook() {
     let previous = std::panic::take_hook();
@@ -293,7 +302,7 @@ mod tests {
     #[test]
     fn the_shipped_rotation_figures_stay_inside_the_measured_spread() {
         let dir = std::env::temp_dir().join(format!("ngrind-drift-{}", std::process::id()));
-        let (path, keep) = init_with(&dir, Level::Info, DEFAULT_KEEP);
+        let (path, keep) = init_with(&dir, Level::Info, 0);
         let mut samples = Vec::new();
         for _ in 0..3 {
             let before = std::fs::read_to_string(&path).map(|t| t.len()).unwrap_or(0);
@@ -324,14 +333,16 @@ mod tests {
         assert!(!text.contains(&crate::keys::hex(&[0x11; 32])), "{text}");
     }
 
-    fn startup_lines() -> [&'static str; 6] {
+    fn startup_lines() -> [&'static str; 8] {
         [
             "ngrind 0.2.1 on linux, log /tmp/ngrind/log/ngrind_rCURRENT.log, level info",
-            "settings: device auto, gpu 0, threads auto, count 1, difficulty 20, fast false",
+            "settings: device wgpu, gpu 0, threads auto, count 1, difficulty 20, fast false",
             "settings from /tmp/ngrind/config.toml",
             "device wgpu 0 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (Vulkan)",
             "device wgpu 1 NVIDIA RTX PRO 6000 Blackwell Max-Q Workstation Edition (Vulkan)",
+            "device wgpu 2 llvmpipe (LLVM 19.1.7, 256 bits) (Vulkan, software)",
             "device cpu 0 48 threads",
+            "vanity search for npub1a…, 1 in 32 keys",
         ]
     }
 

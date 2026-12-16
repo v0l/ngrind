@@ -126,7 +126,7 @@ impl Default for Config {
             fast: false,
             log_level: Level::Info,
             log_dir: None,
-            log_keep: ngrind::log::DEFAULT_KEEP,
+            log_keep: ngrind::log::default_keep(),
         }
     }
 }
