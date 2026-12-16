@@ -26,8 +26,7 @@ pub struct Config {
     pub log_dir: Option<PathBuf>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
 pub enum Device {
     #[default]
     Auto,
@@ -124,10 +123,10 @@ pub fn config_path(override_path: Option<&Path>) -> Option<PathBuf> {
     if let Some(path) = override_path {
         return Some(path.to_path_buf());
     }
-    if let Ok(from_env) = std::env::var("NGRIND_CONFIG") {
-        if !from_env.trim().is_empty() {
-            return Some(PathBuf::from(from_env));
-        }
+    if let Ok(from_env) = std::env::var("NGRIND_CONFIG")
+        && !from_env.trim().is_empty()
+    {
+        return Some(PathBuf::from(from_env));
     }
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .filter(|v| !v.is_empty())

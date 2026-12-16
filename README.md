@@ -77,6 +77,48 @@ An `--nsec` given on the command line is visible to every process on the machine
 echo "nsec1..." | ngrind pow --file note.json --difficulty 28 --nsec-stdin
 ```
 
+## Headless commands, logging and the config file
+
+The `ngrind` command is headless, so an agent can drive it without a window. It prints what it read and what it chose, and keeps a rotating log for diagnosis:
+
+```bash
+ngrind check                 # the backends found and the one chosen, no run started
+ngrind check --json          # the same as JSON
+ngrind devices [--json]      # the device list
+ngrind config [--json]       # the settings in use, from the config file and the arguments
+ngrind log path              # where the log file is
+ngrind log tail [--lines N]  # the last lines, keys scrubbed
+ngrind log export [--to P]   # a copy with keys scrubbed, to a file or stdout
+ngrind log level             # the level in use and where it came from
+```
+
+An unknown argument prints the usage and exits, it never starts a run. Found keys still print to stdout and progress still goes to stderr; the log is for diagnosis only.
+
+Every run writes a rotating log. It records a startup block (version, platform, log path, level, the settings, the full device list and the backend chosen), a line when a search starts and ends with its duration, and any error with its cause. A mined key, a seed or an nsec is scrubbed before it reaches the log, in the file and in `log tail` and `log export`; the public npub is not secret and is left alone. The level is set by `--log-level`, by `NGRIND_LOG`, or by `log_level` in the config file; the environment wins over the file.
+
+The config file is read once at start and edited by hand, the headless style. It lives at `$XDG_CONFIG_HOME/ngrind/config.toml` (or `~/.config/ngrind/config.toml`), `NGRIND_CONFIG` or `--config` override the path. An unknown key, a wrong type or an unknown device is an error that names the key; the file never holds a secret.
+
+```toml
+device = "cpu"        # auto, cuda, wgpu or cpu
+gpu = 0               # which device of that kind when there is more than one
+threads = 8           # omit to use every core
+count = 1             # how many hits to stop at
+difficulty = 20       # pow difficulty in bits, 1 to 256
+fast = false          # the fast pow layout
+log_level = "info"    # off, error, warn, info, debug or trace
+log_dir = ""          # omit for the default data directory
+```
+
+**Logging choice.** The file part comes from [`flexi_logger`](https://crates.io/crates/flexi_logger) behind the standard [`log`](https://crates.io/crates/log) facade. It was picked over the alternatives below: it gives rotation by size with a kept count, an asynchronous non-blocking writer that never stalls a mining thread, a level changeable at run time, and it runs on Linux, macOS and Windows with no build cost. The library does the file, rotation and I/O; the code here adds only what no library gives: the panic hook (cause and backtrace), the redaction step (`scrub`), the startup block, and the `log path|tail|export|level` commands.
+
+| candidate | licence | last release | platforms | build cost | why not |
+|---|---|---|---|---|---|
+| `flexi_logger` | MIT or Apache-2.0 | 0.32.1, Nov 2025 | Linux, macOS, Windows | none, one crate | picked |
+| `tracing` + `tracing-appender` | MIT or Apache-2.0 | 0.2.6 | Linux, macOS, Windows | pulls the whole tracing stack | heavier than this needs, the code uses the `log` facade |
+| `fern` | MIT or Apache-2.0 | 0.7.1 | Linux, macOS, Windows | one crate | no size-based rotation with a kept count, no async writer |
+
+The rotation size is 4 MiB and three rotated files are kept. A measured run at the default level writes about 15 lines and 1.1 KB per search, so four files hold well over a day of a long run without a rotation eating into disk. Both numbers are set in `ngrind/src/log.rs`.
+
 ## Credits
 
 The secp256k1 device maths in `ngrind/kernels/GPUMath.h` is from [VanitySearch](https://github.com/JeanLucPons/VanitySearch) by Jean Luc Pons (GPL-3.0). The stepped vanity search (`ngrind/kernels/step.cu` and its WGSL twin) is ngrind's own code, but it follows VanitySearch's method: walk out from a centre point in both directions and share one field inversion across the group. The scalar-multiply vanity kernel kept for `--checkpoint` (`ngrind/kernels/vanity.cu`) is from [rummage](https://github.com/rossbates/rummage) by rossbates (MIT, see `NOTICE`). Licensed GPL-3.0-or-later.

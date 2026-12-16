@@ -33,11 +33,8 @@ const KEY_HEX: usize = 64;
 const KEY_BECH32_BODY: usize = 58;
 
 fn key_body(word: &str) -> Option<&str> {
-    let (_, body) = word.split_once('1')?;
-    if body.len() != KEY_BECH32_BODY {
-        return None;
-    }
-    if !word.starts_with(|c: char| c.is_ascii_alphabetic()) {
+    let (hrp, body) = word.split_once('1')?;
+    if hrp != "nsec" || body.len() != KEY_BECH32_BODY {
         return None;
     }
     bech32::decode(word).ok().map(|_| body)
@@ -245,12 +242,14 @@ mod tests {
     #[test]
     fn a_mined_key_and_seed_never_reach_the_log() {
         let secret = [0xab; 32];
+        let public = [0xcd; 32];
+        let npub = crate::keys::npub(&public);
         let nsec = crate::keys::nsec(&secret);
         let hex = crate::keys::hex(&secret);
-        let cleaned = scrub(&format!("found seed {hex} and nsec {nsec}"));
+        let cleaned = scrub(&format!("found {npub} seed {hex} nsec {nsec}"));
         assert!(!cleaned.contains(&nsec), "{cleaned}");
         assert!(!cleaned.contains(&hex), "{cleaned}");
-        assert_eq!(cleaned, "found seed <hex> and nsec nsec1");
+        assert!(cleaned.contains(&npub), "{cleaned}");
     }
 
     #[test]
@@ -273,16 +272,26 @@ mod tests {
         assert_eq!(scrub("a hash 0123456789abcde"), "a hash 0123456789abcde");
     }
 
+    fn wait_for_log(path: &std::path::Path) -> String {
+        for _ in 0..100 {
+            let text = std::fs::read_to_string(path).unwrap_or_default();
+            if text.contains("boom with seed") {
+                return text;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        std::fs::read_to_string(path).unwrap_or_default()
+    }
+
     #[test]
     fn a_log_file_holds_no_mined_key() {
         let secret = [0x11; 32];
         let dir = std::env::temp_dir().join(format!("ngrind-log-test-{}", std::process::id()));
-        let (path, keep) = init_with(&dir, Level::Trace);
+        let (path, keep) = init_with(&dir, Level::Info);
         log::info!("mining with nsec {}", crate::keys::nsec(&secret));
         log::error!("boom with seed {}", crate::keys::hex(&secret));
+        let text = wait_for_log(&path);
         keep.flush();
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
-        keep.shutdown();
         let _ = std::fs::remove_dir_all(&dir);
         assert!(!text.is_empty(), "nothing was written to {}", path.display());
         assert!(!text.contains(&crate::keys::nsec(&secret)), "{text}");

@@ -46,7 +46,7 @@ enum LevelArg {
 }
 
 impl LevelArg {
-    fn to_level(self) -> Level {
+    fn level(self) -> Level {
         match self {
             LevelArg::Off => Level::Off,
             LevelArg::Error => Level::Error,
@@ -64,7 +64,15 @@ enum Command {
     Pow(PowArgs),
     Devices(DevicesArgs),
     Check(CheckArgs),
+    Config(ConfigArgs),
     Log(LogArgs),
+}
+
+#[derive(Parser)]
+struct ConfigArgs {
+    /// Print the settings in use as JSON.
+    #[arg(long)]
+    json: bool,
 }
 
 #[derive(Parser)]
@@ -134,7 +142,7 @@ enum DeviceArg {
 }
 
 impl DeviceArg {
-    fn to_device(self) -> Device {
+    fn device(self) -> Device {
         match self {
             DeviceArg::Auto => Device::Auto,
             DeviceArg::Cuda => Device::Cuda,
@@ -321,7 +329,7 @@ fn settings(cli: &Cli) -> Result<Settings> {
         .with_context(|| "the config file could not be read")?;
     let common = cli.common();
     if let Some(device) = common.device {
-        config.device = device.to_device();
+        config.device = device.device();
     }
     if let Some(gpu) = common.gpu {
         config.gpu = gpu;
@@ -333,7 +341,7 @@ fn settings(cli: &Cli) -> Result<Settings> {
         config.count = count;
     }
     if let Some(level) = &cli.log_level {
-        config.log_level = level.clone().to_level();
+        config.log_level = level.clone().level();
     }
     if let Some(dir) = &cli.log_dir {
         config.log_dir = Some(dir.clone());
@@ -670,6 +678,32 @@ fn check(args: CheckArgs, settings: &Settings) -> Result<()> {
     Ok(())
 }
 
+fn config_command(args: ConfigArgs, settings: &Settings) -> Result<()> {
+    if args.json {
+        let mut map = serde_json::Map::new();
+        map.insert("device".into(), serde_json::json!(settings.config.device.label()));
+        map.insert("gpu".into(), serde_json::json!(settings.config.gpu));
+        map.insert(
+            "threads".into(),
+            settings.config.threads.map_or(serde_json::Value::Null, |t| serde_json::json!(t)),
+        );
+        map.insert("count".into(), serde_json::json!(settings.config.count));
+        map.insert("difficulty".into(), serde_json::json!(settings.config.difficulty));
+        map.insert("fast".into(), serde_json::json!(settings.config.fast));
+        map.insert("log_level".into(), serde_json::json!(settings.config.level().label()));
+        map.insert("log_dir".into(), serde_json::json!(settings.config.log_dir().display().to_string()));
+        map.insert(
+            "config_file".into(),
+            serde_json::json!(settings.found_file.as_ref().map(|p| p.display().to_string())),
+        );
+        println!("{}", serde_json::to_string_pretty(&map)?);
+        return Ok(());
+    }
+    print!("{}", settings.config.to_text());
+    println!("# from {}", settings.config_file_label());
+    Ok(())
+}
+
 fn log_command(action: LogAction, settings: &Settings) -> Result<()> {
     let dir = settings.config.log_dir();
     let path = dir.join(ngrind::log::LOG_FILE);
@@ -747,8 +781,7 @@ fn main() -> Result<()> {
         level.label()
     );
     log::info!(
-        "settings from {}: device {}, gpu {}, threads {}, count {}, difficulty {}, fast {}",
-        settings.config_file_label(),
+        "settings: device {}, gpu {}, threads {}, count {}, difficulty {}, fast {}",
         settings.config.device.label(),
         settings.config.gpu,
         settings.config.threads.map(|t| t.to_string()).unwrap_or_else(|| "auto".to_string()),
@@ -756,6 +789,10 @@ fn main() -> Result<()> {
         settings.config.difficulty,
         settings.config.fast
     );
+    match &settings.found_file {
+        Some(path) => log::info!("settings from {}", path.display()),
+        None => log::info!("no config file, using the defaults"),
+    }
     for backend in ngrind::backend::available() {
         log::info!("device {} {} {}", backend.kind.label(), backend.index, backend.name);
     }
@@ -764,6 +801,7 @@ fn main() -> Result<()> {
         Command::Pow(args) => pow(args, &settings),
         Command::Devices(args) => devices(args.json),
         Command::Check(args) => check(args, &settings),
+        Command::Config(args) => config_command(args, &settings),
         Command::Log(args) => log_command(args.action, &settings),
     }
 }
