@@ -39,7 +39,11 @@ fn describe(adapter: &wgpu::Adapter) -> GpuInfo {
 
 #[cfg(not(target_arch = "wasm32"))]
 async fn adapters() -> Vec<wgpu::Adapter> {
-    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle());
+    let instance = {
+        static CREATE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _serial = CREATE.lock().unwrap_or_else(|e| e.into_inner());
+        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle())
+    };
     let mut all = instance.enumerate_adapters(wgpu::Backends::all()).await;
     all.sort_by_key(|a| {
         let info = a.get_info();
