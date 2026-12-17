@@ -62,7 +62,7 @@ jobs:
       - name: package
         shell: bash
         run: |
-          name=ngrind-${{ matrix.target }}
+          name=ngrind-${{ github.ref_name }}-${{ matrix.target }}
           mkdir -p "dist/$name"
           cp README.md LICENSE NOTICE CHANGELOG.md "dist/$name/"
           cd dist
@@ -168,3 +168,18 @@ jobs:
       - env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "${GITHUB_REF_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" --title "${GITHUB_REF_NAME}" --notes-file notes.md
+      - uses: v0l/apt-publish@v1
+        if: ${{ !contains(github.ref_name, '-rc') }}
+        with:
+          project: ngrind
+          debs: dist/*.deb
+          user: ${{ secrets.APT_API_USER }}
+          password: ${{ secrets.APT_API_PASSWORD }}
+      - uses: v0l/aur-publish@v1
+        if: ${{ !contains(github.ref_name, '-rc') }}
+        with:
+          package: ngrind-bin
+          template: packaging/aur/PKGBUILD.in
+          x86_64-url: https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/ngrind-${{ github.ref_name }}-x86_64-unknown-linux-gnu.tar.gz
+          aarch64-url: https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/ngrind-${{ github.ref_name }}-aarch64-unknown-linux-gnu.tar.gz
+          ssh-key: ${{ secrets.AUR_SSH_KEY }}
