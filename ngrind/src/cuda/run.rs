@@ -279,6 +279,7 @@ pub fn pow(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::cuda::device_count;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
@@ -296,6 +297,14 @@ mod tests {
         fn stopped(&self) -> bool {
             self.stop.load(Ordering::Relaxed)
         }
+    }
+
+    fn no_device(name: &str) -> bool {
+        let none = device_count() == 0;
+        if none {
+            eprintln!("skipped {name}: no CUDA device");
+        }
+        none
     }
 
     fn hits(pattern: Pattern, want: usize) -> Vec<([u8; 32], [u8; 32])> {
@@ -326,6 +335,9 @@ mod tests {
 
     #[test]
     fn npub_prefix_through_the_hex_prefilter() {
+        if no_device("npub_prefix_through_the_hex_prefilter") {
+            return;
+        }
         check(
             Pattern::parse(Alphabet::Npub, "ac", "").unwrap(),
             3,
@@ -335,6 +347,9 @@ mod tests {
 
     #[test]
     fn short_npub_prefix_without_a_prefilter() {
+        if no_device("short_npub_prefix_without_a_prefilter") {
+            return;
+        }
         check(
             Pattern::parse(Alphabet::Npub, "a", "").unwrap(),
             2,
@@ -344,6 +359,9 @@ mod tests {
 
     #[test]
     fn npub_suffix() {
+        if no_device("npub_suffix") {
+            return;
+        }
         check(
             Pattern::parse(Alphabet::Npub, "", "as").unwrap(),
             2,
@@ -353,6 +371,9 @@ mod tests {
 
     #[test]
     fn hex_prefix_and_suffix_with_uneven_split() {
+        if no_device("hex_prefix_and_suffix_with_uneven_split") {
+            return;
+        }
         check(
             Pattern::parse(Alphabet::Hex, "abc", "1").unwrap(),
             2,
@@ -362,6 +383,9 @@ mod tests {
 
     #[test]
     fn npub_prefix_and_suffix() {
+        if no_device("npub_prefix_and_suffix") {
+            return;
+        }
         check(
             Pattern::parse(Alphabet::Npub, "ac", "q").unwrap(),
             2,
@@ -371,6 +395,9 @@ mod tests {
 
     #[test]
     fn pow_events_verify() {
+        if no_device("pow_events_verify") {
+            return;
+        }
         for fast in [false, true] {
             let template = Template {
                 pubkey: "ef".repeat(32),

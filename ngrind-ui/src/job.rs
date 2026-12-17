@@ -575,6 +575,13 @@ mod tests {
     #[test]
     #[cfg(feature = "cuda")]
     fn a_run_moves_between_devices_and_keeps_counting() {
+        if !ngrind::backend::available()
+            .iter()
+            .any(|d| d.kind == ngrind::backend::Kind::Cuda)
+        {
+            eprintln!("skipped a_run_moves_between_devices_and_keeps_counting: no CUDA device");
+            return;
+        }
         let ctx = egui::Context::default();
         let mut run = Run::start(
             &ctx,

@@ -13,10 +13,9 @@ pub struct Probe {
 
 pub fn distinct_colours(rgba: &[u8]) -> usize {
     let mut seen: Vec<[u8; 4]> = Vec::new();
-    for px in rgba.chunks_exact(4) {
-        let px = [px[0], px[1], px[2], px[3]];
-        if !seen.contains(&px) {
-            seen.push(px);
+    for px in rgba.as_chunks::<4>().0 {
+        if !seen.contains(px) {
+            seen.push(*px);
             if seen.len() > 8 {
                 break;
             }

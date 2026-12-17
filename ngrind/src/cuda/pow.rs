@@ -134,10 +134,10 @@ impl PowMiner {
 
     fn release_state(&mut self) -> Result<(), Error> {
         if let Some(state) = self.state.take() {
-            if state.in_flight > 0 {
-                if let Some(dev) = self.dev.as_ref() {
-                    dev.stream.synchronize()?;
-                }
+            if state.in_flight > 0
+                && let Some(dev) = self.dev.as_ref()
+            {
+                dev.stream.synchronize()?;
             }
             for layout in state.device_layouts {
                 if let Some(buf) = layout.device_trail {
