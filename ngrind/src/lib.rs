@@ -12,6 +12,7 @@ pub mod cuda;
 pub mod event;
 pub mod gtable;
 pub mod keys;
+pub mod log;
 pub mod pattern;
 pub mod powlayout;
 pub mod sha;
