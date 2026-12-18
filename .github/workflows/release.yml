@@ -64,6 +64,10 @@ jobs:
       - name: msvc for nvcc
         if: contains(matrix.features, 'cuda') && runner.os == 'Windows'
         uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1
+      - name: allow newer msvc stl for nvcc
+        if: contains(matrix.features, 'cuda') && runner.os == 'Windows'
+        shell: bash
+        run: echo "NVCC_APPEND_FLAGS=-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH" >> "$GITHUB_ENV"
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
         with:
           toolchain: stable

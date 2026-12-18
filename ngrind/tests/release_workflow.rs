@@ -56,6 +56,20 @@ fn manual_run_without_a_tag_fails_with_a_clear_message() {
 }
 
 #[test]
+fn windows_cuda_build_tolerates_a_newer_msvc_stl() {
+    let text = workflow();
+    assert!(text.contains("cuda: \"13.2.2\""));
+    let step = text
+        .split("- name: allow newer msvc stl for nvcc")
+        .nth(1)
+        .expect("msvc stl step");
+    let step = step.split("\n      - ").next().unwrap();
+    assert!(step.contains("runner.os == 'Windows'"));
+    assert!(step.contains("NVCC_APPEND_FLAGS=-D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"));
+    assert!(step.contains("GITHUB_ENV"));
+}
+
+#[test]
 fn publishing_stays_on_tag_pushes() {
     let text = workflow();
     assert!(text.contains("if: startsWith(github.ref, 'refs/tags/')"));

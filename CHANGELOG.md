@@ -6,6 +6,9 @@ All notable changes to ngrind are listed here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- The Windows release build with CUDA no longer stops on the newer MSVC standard library check.
+
 ## [0.3.0] - 2026-12-18
 
 ### Added
