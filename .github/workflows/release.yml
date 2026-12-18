@@ -4,6 +4,11 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Tag to build (a dry run, nothing is published)'
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -35,8 +40,16 @@ jobs:
             os: windows-latest
             features: cuda,wgpu
     runs-on: ${{ matrix.os }}
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
+      - name: check tag
+        shell: bash
+        run: |
+          [[ "$TAG" =~ ^v[0-9] ]] || { echo "give -f tag=vX.Y.Z for a manual run"; exit 1; }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.ref }}
       - name: linux dependencies
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends pkg-config libwayland-dev libxkbcommon-dev libx11-dev
@@ -62,7 +75,7 @@ jobs:
       - name: package
         shell: bash
         run: |
-          name=ngrind-${{ github.ref_name }}-${{ matrix.target }}
+          name=ngrind-${TAG}-${{ matrix.target }}
           mkdir -p "dist/$name"
           cp README.md LICENSE NOTICE CHANGELOG.md "dist/$name/"
           cd dist
@@ -87,7 +100,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           set -euo pipefail
-          version="${{ github.ref_name }}"
+          version="$TAG"
           mkdir -p dist
           cargo deb -p ngrind-cli \
             --target ${{ matrix.target }} \
@@ -143,21 +156,24 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/')
     permissions:
       contents: write
+    env:
+      TAG: ${{ github.event.inputs.tag || github.ref_name }}
     steps:
+      - name: check tag
+        shell: bash
+        run: |
+          [[ "$TAG" =~ ^v[0-9] ]] || { echo "give -f tag=vX.Y.Z for a manual run"; exit 1; }
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
+          ref: ${{ github.ref }}
           submodules: recursive
       - name: Source archive
-        env:
-          TAG: ${{ github.ref_name }}
         run: |
           mkdir -p dist
           name=ngrind-${TAG}-source.tar.gz
           git ls-files --recurse-submodules -z | tar --null -T - --transform "s,^,ngrind-${TAG}/," -czf "dist/$name"
           (cd dist && sha256sum "$name" > "$name.sha256")
       - name: Release notes
-        env:
-          TAG: ${{ github.ref_name }}
         run: |
           awk -v v="${TAG#v}" '/^## \[/{p=index($0,"[" v "]")>0;next} /^\[[^]]*\]: /{p=0} p' CHANGELOG.md > notes.md
           grep -q '[^[:space:]]' notes.md || { echo "CHANGELOG.md has no entry for ${TAG#v}"; exit 1; }
@@ -167,19 +183,19 @@ jobs:
           merge-multiple: true
       - env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "${GITHUB_REF_NAME}" dist/* --repo "${GITHUB_REPOSITORY}" --title "${GITHUB_REF_NAME}" --notes-file notes.md
+        run: gh release create "${TAG}" dist/* --repo "${GITHUB_REPOSITORY}" --title "${TAG}" --notes-file notes.md
       - uses: v0l/apt-publish@v1
-        if: ${{ !contains(github.ref_name, '-rc') }}
+        if: ${{ !contains(env.TAG, '-rc') }}
         with:
           project: ngrind
           debs: dist/*.deb
           user: ${{ secrets.APT_API_USER }}
           password: ${{ secrets.APT_API_PASSWORD }}
       - uses: v0l/aur-publish@v1
-        if: ${{ !contains(github.ref_name, '-rc') }}
+        if: ${{ !contains(env.TAG, '-rc') }}
         with:
           package: ngrind-bin
           template: packaging/aur/PKGBUILD.in
-          x86_64-url: https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/ngrind-${{ github.ref_name }}-x86_64-unknown-linux-gnu.tar.gz
-          aarch64-url: https://github.com/${{ github.repository }}/releases/download/${{ github.ref_name }}/ngrind-${{ github.ref_name }}-aarch64-unknown-linux-gnu.tar.gz
+          x86_64-url: https://github.com/${{ github.repository }}/releases/download/${{ env.TAG }}/ngrind-${{ env.TAG }}-x86_64-unknown-linux-gnu.tar.gz
+          aarch64-url: https://github.com/${{ github.repository }}/releases/download/${{ env.TAG }}/ngrind-${{ env.TAG }}-aarch64-unknown-linux-gnu.tar.gz
           ssh-key: ${{ secrets.AUR_SSH_KEY }}

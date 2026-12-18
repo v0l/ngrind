@@ -6,13 +6,27 @@ All notable changes to ngrind are listed here. The format follows
 
 ## [Unreleased]
 
-## [0.2.1] - 2026-12-09
+## [0.3.0] - 2026-12-18
+
+### Added
+- Every run writes a rotating log file with a startup block, start and end lines with durations, and errors with their cause. The level is set with `--log-level`, `NGRIND_LOG` or `log_level` in the config file, and the log directory with `--log-dir`. Keys, seeds and nsecs are scrubbed.
+- `ngrind check [--json]` prints the backends found and the one chosen without starting a run. `ngrind config [--json]` prints the settings in use. `ngrind log path|tail|export|level` reads the log.
+- A config file at `$XDG_CONFIG_HOME/ngrind/config.toml` (or `NGRIND_CONFIG`, `--config`). An unknown key, a wrong type or an unknown device is an error that names the key.
+- A `.deb` for amd64 and arm64 on each release, published to the apt repository at https://apt.v0l.io, and the AUR package `ngrind-bin`.
+- Release builds upload a source archive.
+- The release workflow can be dry run by hand with `-f tag=vX.Y.Z`, and nothing is published from a manual run.
 
 ### Changed
 - The native window now draws with wgpu instead of OpenGL.
 - At startup the window checks that it can actually draw, and picks a graphics backend that works if the first one does not.
-- The web build no longer pulls in the git library, which fixes the failing web build.
-- Release builds now upload a source archive.
+
+### Fixed
+- Tests and parallel use of CUDA, wgpu and CPU devices no longer crash with SIGSEGV: device and instance setup now share one lock, and CUDA tests skip when there is no device.
+- The web build no longer pulls in the git library or the file logger, which fixes the failing web build.
+
+## [0.2.1] - 2026-12-09
+
+Never tagged. Its changes are listed under 0.3.0.
 
 ## [0.2.0] - 2026-11-16
 

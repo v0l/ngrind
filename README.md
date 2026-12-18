@@ -40,6 +40,25 @@ rummage only searches for vanity keys. The vanity gap is the method: rummage and
 
 `--checkpoint` still uses the older scalar-multiply kernel (about 240 Mkeys/s), because its saved offsets follow that kernel's search order.
 
+## Install
+
+Debian and Ubuntu, from the signed apt repository (amd64 and arm64):
+
+```bash
+sudo install -d -m 0755 /etc/apt/keyrings
+sudo curl -fsSL -o /etc/apt/keyrings/v0l-apt.gpg https://apt.v0l.io/key.gpg
+sudo tee /etc/apt/sources.list.d/v0l.sources >/dev/null <<'EOF'
+Types: deb
+URIs: https://apt.v0l.io
+Suites: stable
+Components: main
+Signed-By: /etc/apt/keyrings/v0l-apt.gpg
+EOF
+sudo apt update && sudo apt install ngrind
+```
+
+Arch Linux, from the AUR: `yay -S ngrind-bin`. Each GitHub release also carries the `.deb`, tar.gz archives for Linux and macOS and a zip for Windows, each with a `.sha256` file. The `.deb` and apt package install `ngrind` and `ngrind-ui`; pre-release tags (`-rc`) are not published to apt or the AUR.
+
 ## Build
 
 ```bash
