@@ -6,6 +6,10 @@ const ENTRY_POINTS: &[(&str, &str)] = &[
     ("adapters().await", "exclusive()"),
 ];
 
+fn read_source(path: &Path) -> String {
+    fs::read_to_string(path).unwrap().replace("\r\n", "\n")
+}
+
 fn sources(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
     for entry in fs::read_dir(dir).unwrap() {
         let path = entry.unwrap().path();
@@ -40,7 +44,7 @@ fn every_device_entry_point_takes_the_shared_test_lock() {
         if file.ends_with("lock_audit.rs") {
             continue;
         }
-        let text = fs::read_to_string(&file).unwrap();
+        let text = read_source(&file);
         let lines = production_lines(&text);
         for (at, line) in lines.iter().enumerate() {
             if line.trim_start().starts_with("//") {
@@ -62,8 +66,7 @@ fn every_device_entry_point_takes_the_shared_test_lock() {
 
 #[test]
 fn wgpu_instances_are_made_only_inside_adapters() {
-    let text = fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("src/wgpu/device.rs"))
-        .unwrap();
+    let text = read_source(&Path::new(env!("CARGO_MANIFEST_DIR")).join("src/wgpu/device.rs"));
     let lines = production_lines(&text);
     for (at, line) in lines.iter().enumerate() {
         if line.contains("Instance::new(") {
@@ -119,7 +122,7 @@ fn non_wasm_dependencies_are_only_named_behind_a_wasm_gate() {
         if file.ends_with("lock_audit.rs") {
             continue;
         }
-        let text = fs::read_to_string(&file).unwrap();
+        let text = read_source(&file);
         let lines = production_lines(&text);
         let lines: Vec<&str> = lines
             .into_iter()

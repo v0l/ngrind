@@ -1,15 +1,40 @@
 use std::fs;
 
+fn parse(raw: &str) -> String {
+    raw.replace("\r\n", "\n")
+}
+
+fn raw_workflow() -> String {
+    fs::read_to_string(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../.github/workflows/release.yml"
+    ))
+    .unwrap()
+}
+
 fn workflow() -> String {
-    fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../.github/workflows/release.yml")).unwrap()
+    parse(&raw_workflow())
+}
+
+fn manual_run_input_is_declared(text: &str) -> bool {
+    text.contains("workflow_dispatch:\n    inputs:\n      tag:")
 }
 
 #[test]
 fn manual_run_takes_the_tag_from_an_input() {
     let text = workflow();
-    assert!(text.contains("workflow_dispatch:\n    inputs:\n      tag:"));
+    assert!(manual_run_input_is_declared(&text));
     assert!(!text.contains("GITHUB_REF_NAME"));
     assert!(!text.contains("github.ref_name }}/") && !text.contains("${{ github.ref_name }}-"));
+}
+
+#[test]
+fn a_crlf_checkout_reads_the_same_as_an_lf_one() {
+    let crlf = raw_workflow().replace("\r\n", "\n").replace('\n', "\r\n");
+    assert!(crlf.contains("\r\n"));
+    let text = parse(&crlf);
+    assert_eq!(text, workflow());
+    assert!(manual_run_input_is_declared(&text));
 }
 
 #[test]
