@@ -131,8 +131,10 @@ fn word_at(text: &str, start: usize) -> &str {
     &rest[..end]
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct Scrubbed;
 
+#[cfg(not(target_arch = "wasm32"))]
 impl flexi_logger::filter::LogLineFilter for Scrubbed {
     fn write(
         &self,
