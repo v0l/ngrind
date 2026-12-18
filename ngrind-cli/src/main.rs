@@ -833,7 +833,7 @@ mod tests {
         let written = std::fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
         let block = block_size(&dir).max(1);
         let rotation = rotation_bytes(&dir);
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(&path);
         let smallest = MEASURED_CPU_RUN_BYTES.min(MEASURED_GPU_RUN_BYTES);
         let largest = MEASURED_CPU_RUN_BYTES.max(MEASURED_GPU_RUN_BYTES);
         assert!(written > 0, "nothing was written to {}", path.display());

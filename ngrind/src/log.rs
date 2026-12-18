@@ -164,7 +164,23 @@ pub fn init(dir: &Path, level: Level, keep: u32) -> Result<PathBuf, String> {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub fn init_with(dir: &Path, level: Level, keep: u32) -> (PathBuf, flexi_logger::LoggerHandle) {
+pub struct KeptLogger(std::mem::ManuallyDrop<flexi_logger::LoggerHandle>);
+
+#[cfg(not(target_arch = "wasm32"))]
+impl KeptLogger {
+    pub fn flush(&self) {
+        self.0.flush();
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub fn init_with(dir: &Path, level: Level, keep: u32) -> (PathBuf, KeptLogger) {
+    let (path, handle) = init_handle(dir, level, keep);
+    (path, KeptLogger(std::mem::ManuallyDrop::new(handle)))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn init_handle(dir: &Path, level: Level, keep: u32) -> (PathBuf, flexi_logger::LoggerHandle) {
     match build(dir, level, keep) {
         Ok(pair) => pair,
         Err(e) => {
@@ -318,12 +334,11 @@ mod tests {
     #[test]
     fn a_key_logged_through_the_file_is_scrubbed() {
         let dir = std::env::temp_dir().join(format!("ngrind-canary-{}", std::process::id()));
-        let (path, keep) = init_with(&dir, Level::Info, 0);
+        let (path, _) = init_with(&dir, Level::Info, 0);
         log::info!("mining with nsec {}", crate::keys::nsec(&[0x11; 32]));
         log::error!("boom with seed {}", crate::keys::hex(&[0x11; 32]));
         let text = wait_for_log(&path);
-        keep.flush();
-        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_file(&path);
         assert!(!text.is_empty(), "nothing was written to {}", path.display());
         assert!(text.contains("ngrind::log::tests"), "{text}");
         assert!(!text.contains(&crate::keys::nsec(&[0x11; 32])), "{text}");
