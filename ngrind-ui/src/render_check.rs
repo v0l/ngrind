@@ -266,6 +266,7 @@ mod tests {
 
     #[test]
     fn probe_renders_or_reports_no_adapter() {
+        let _gpu = crate::gpu_test::exclusive();
         match render_probe(wgpu::Backends::all()) {
             Ok(p) => assert!(p.distinct_colours >= 3),
             Err(e) => assert!(
