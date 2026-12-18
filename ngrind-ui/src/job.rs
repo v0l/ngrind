@@ -539,6 +539,7 @@ mod tests {
     #[test]
     #[cfg(feature = "wgpu")]
     fn a_run_moves_between_cpu_and_wgpu_and_keeps_counting() {
+        let _gpu = crate::gpu_test::exclusive();
         if !ngrind::backend::available()
             .iter()
             .any(|d| d.kind == ngrind::backend::Kind::Wgpu)
@@ -575,6 +576,7 @@ mod tests {
     #[test]
     #[cfg(feature = "cuda")]
     fn a_run_moves_between_devices_and_keeps_counting() {
+        let _gpu = crate::gpu_test::exclusive();
         if !ngrind::backend::available()
             .iter()
             .any(|d| d.kind == ngrind::backend::Kind::Cuda)
@@ -613,6 +615,7 @@ mod tests {
 
     #[test]
     fn stopping_ends_the_run() {
+        let _gpu = crate::gpu_test::exclusive();
         let ctx = egui::Context::default();
         let mut run = Run::start(
             &ctx,
