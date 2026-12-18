@@ -9,6 +9,8 @@ pub struct Device {
     pub name: String,
     pub sm_count: u32,
     pub ordinal: u32,
+    #[cfg(test)]
+    _exclusive: std::sync::MutexGuard<'static, ()>,
 }
 
 pub fn device_count() -> u32 {
@@ -20,7 +22,15 @@ pub fn device_count() -> u32 {
     std::panic::catch_unwind(|| CudaContext::device_count().unwrap_or(0).max(0) as u32).unwrap_or(0)
 }
 
+#[cfg(test)]
+fn exclusive() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub fn device_name(index: u32) -> String {
+    #[cfg(test)]
+    let _exclusive = exclusive();
     std::panic::catch_unwind(|| {
         CudaContext::new(index as usize)
             .and_then(|c| c.name())
@@ -35,6 +45,8 @@ pub fn devices() -> Vec<String> {
 
 impl Device {
     pub fn open(ordinal: u32, fatbin: &'static [u8]) -> Result<Device, Error> {
+        #[cfg(test)]
+        let exclusive = exclusive();
         if ordinal >= device_count() {
             return Err(Error::NoDevice(ordinal));
         }
@@ -52,6 +64,8 @@ impl Device {
             name,
             sm_count,
             ordinal,
+            #[cfg(test)]
+            _exclusive: exclusive,
         })
     }
 }

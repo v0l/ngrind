@@ -82,17 +82,22 @@ async fn adapters() -> Vec<wgpu::Adapter> {
     Vec::new()
 }
 
+#[cfg(test)]
+fn exclusive() -> std::sync::MutexGuard<'static, ()> {
+    static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    LOCK.lock().unwrap_or_else(|e| e.into_inner())
+}
+
 pub async fn list() -> Vec<GpuInfo> {
+    #[cfg(test)]
+    let _exclusive = exclusive();
     adapters().await.iter().map(describe).collect()
 }
 
 impl Gpu {
     pub async fn open(index: usize) -> Result<Gpu, Error> {
         #[cfg(test)]
-        let exclusive = {
-            static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
-            LOCK.lock().unwrap_or_else(|e| e.into_inner())
-        };
+        let exclusive = exclusive();
         let all = adapters().await;
         let adapter = all
             .into_iter()
