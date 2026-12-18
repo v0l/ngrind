@@ -12,6 +12,8 @@ pub mod cuda;
 pub mod event;
 pub mod gtable;
 pub mod keys;
+#[cfg(test)]
+mod lock_audit;
 pub mod log;
 pub mod pattern;
 pub mod powlayout;
