@@ -6,8 +6,10 @@ All notable changes to ngrind are listed here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-30
+
 ### Fixed
-- The Windows release build with CUDA no longer stops on the newer MSVC standard library check.
+- The AUR package `ngrind-bin` now depends on the libraries the window needs (Wayland, X11, xkbcommon, OpenGL and Vulkan loaders) and the icon theme, so a minimal Arch install can run `ngrind-ui`.
 
 ## [0.3.0] - 2026-12-18
 
@@ -26,6 +28,7 @@ All notable changes to ngrind are listed here. The format follows
 ### Fixed
 - Tests and parallel use of CUDA, wgpu and CPU devices no longer crash with SIGSEGV: device and instance setup now share one lock, and CUDA tests skip when there is no device.
 - The web build no longer pulls in the git library or the file logger, which fixes the failing web build.
+- The Windows release build with CUDA no longer stops on the newer MSVC standard library check.
 
 ## [0.2.1] - 2026-12-09
 
